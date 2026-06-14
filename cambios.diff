@@ -1,0 +1,178 @@
+diff --git a/Controller/Order/Place.php b/Controller/Order/Place.php
+index 62ce21d..8dc9b42 100644
+--- a/Controller/Order/Place.php
++++ b/Controller/Order/Place.php
+@@ -50,6 +50,7 @@ class Place implements HttpPostActionInterface
+                 ]);
+             }
+ 
++            $this->applyAddressFromRequest($quote);
+             $this->applyAdditionalData($quote);
+             $this->syncBillingFromShipping($quote);
+ 
+@@ -78,11 +79,7 @@ class Place implements HttpPostActionInterface
+      */
+     private function getAgreementIdsFromRequest(): array
+     {
+-        $content = (string) $this->request->getContent();
+-        if ($content === '') {
+-            return [];
+-        }
+-        $body = json_decode($content, true);
++        $body = $this->getRequestBody();
+         if (!is_array($body) || empty($body['agreement_ids']) || !is_array($body['agreement_ids'])) {
+             return [];
+         }
+@@ -94,11 +91,7 @@ class Place implements HttpPostActionInterface
+      */
+     private function applyAdditionalData(Quote $quote): void
+     {
+-        $content = (string) $this->request->getContent();
+-        if ($content === '') {
+-            return;
+-        }
+-        $body = json_decode($content, true);
++        $body = $this->getRequestBody();
+         if (!is_array($body) || empty($body['additional_data'])) {
+             return;
+         }
+@@ -111,6 +104,84 @@ class Place implements HttpPostActionInterface
+         }
+     }
+ 
++    /**
++     * Applies the latest shipping address fields sent from frontend before placing the order.
++     */
++    private function applyAddressFromRequest(Quote $quote): void
++    {
++        $body = $this->getRequestBody();
++        if (!is_array($body)) {
++            return;
++        }
++
++        $shippingAddress = $quote->getShippingAddress();
++
++        if (array_key_exists('firstname', $body)) {
++            $shippingAddress->setFirstname((string) $body['firstname']);
++        }
++        if (array_key_exists('lastname', $body)) {
++            $shippingAddress->setLastname((string) $body['lastname']);
++        }
++        if (array_key_exists('street', $body)) {
++            $street = $body['street'];
++            if (is_string($street)) {
++                $street = [$street];
++            }
++            if (is_array($street)) {
++                $shippingAddress->setStreet($street);
++            }
++        }
++        if (array_key_exists('city', $body)) {
++            $shippingAddress->setCity((string) $body['city']);
++        }
++        if (array_key_exists('region', $body)) {
++            $shippingAddress->setRegion((string) $body['region']);
++        }
++        if (array_key_exists('region_id', $body) && $body['region_id'] !== '') {
++            $shippingAddress->setRegionId((int) $body['region_id']);
++        }
++        if (array_key_exists('postcode', $body)) {
++            $shippingAddress->setPostcode((string) $body['postcode']);
++        }
++        if (array_key_exists('country_id', $body)) {
++            $shippingAddress->setCountryId((string) $body['country_id']);
++        }
++        if (array_key_exists('telephone', $body)) {
++            $shippingAddress->setTelephone((string) $body['telephone']);
++        }
++        if (array_key_exists('email', $body) && $body['email'] !== '') {
++            $quote->setCustomerEmail((string) $body['email']);
++            $shippingAddress->setEmail((string) $body['email']);
++        }
++
++        foreach ($body as $key => $value) {
++            if (in_array($key, ['form_key', 'agreement_ids', 'additional_data', 'firstname', 'lastname', 'street', 'city', 'region', 'region_id', 'postcode', 'country_id', 'telephone', 'email'], true)) {
++                continue;
++            }
++
++            if (is_scalar($value)) {
++                $shippingAddress->setData($key, $value);
++            }
++        }
++
++        $quote->setShippingAddress($shippingAddress);
++        $quote->save();
++    }
++
++    /**
++     * Returns decoded JSON body or null when request content is empty/invalid.
++     */
++    private function getRequestBody(): ?array
++    {
++        $content = (string) $this->request->getContent();
++        if ($content === '') {
++            return null;
++        }
++
++        $body = json_decode($content, true);
++        return is_array($body) ? $body : null;
++    }
++
+     /**
+      * Copies shipping address to billing (includes custom attributes like VAT)
+      */
+diff --git a/view/frontend/layout/checkout_index_index.xml b/view/frontend/layout/checkout_index_index.xml
+index ac38b08..bacdac5 100644
+--- a/view/frontend/layout/checkout_index_index.xml
++++ b/view/frontend/layout/checkout_index_index.xml
+@@ -41,7 +41,7 @@
+                         <argument name="cache_lifetime" xsi:type="string">3600</argument>
+                     </arguments>
+                     <block name="topmenu_mobile" as="topmenu.mobile" template="Magento_Theme::html/header/menu/mobile.phtml"/>
+-                    <block name="topmenu_desktop" as="topmenu.desktop" template="Magento_Theme::html/header/menu/desktop.phtml"/>
++                    <block name="topmenu_desktop" as="topmenu.desktop" template="Artaza_CheckoutHyvaTheme::html/header/menu/desktop.phtml"/>
+                 </block>
+                 <container name="header-content.additional" as="additional"/>
+             </block>
+diff --git a/view/frontend/web/js/checkout.js b/view/frontend/web/js/checkout.js
+index 811f51b..bca2be2 100644
+--- a/view/frontend/web/js/checkout.js
++++ b/view/frontend/web/js/checkout.js
+@@ -115,7 +115,8 @@
+                 }, 100);
+ 
+                 let estimateTimeout;
+-                this.$watch(() => this.isAddressComplete(), (complete) => {
++                const handleAddressStateChange = () => {
++                    const complete = this.isAddressComplete();
+                     if (complete) {
+                         clearTimeout(estimateTimeout);
+                         estimateTimeout = setTimeout(() => this.estimateShipping(), 400);
+@@ -126,7 +127,13 @@
+                         this.paymentMethods = [];
+                         this.selectedPaymentMethod = null;
+                     }
+-                }, { immediate: true });
++                };
++
++                this.$watch('address', () => {
++                    handleAddressStateChange();
++                });
++
++                handleAddressStateChange();
+             },
+ 
+             syncStreetFromLines() {
+@@ -424,8 +431,11 @@
+                 this.placingOrder = true;
+                 this.error = null;
+                 try {
++                    this.syncStreetFromLines();
+                     const agreementIds = this.getAgreementIdsFromDom();
+-                    const body = { form_key: formKey, agreement_ids: agreementIds };
++                    const form = (this.$refs?.checkoutForm) || (this.$el?.querySelector?.('form'));
++                    const body = form ? this.buildBodyFromForm(form) : { form_key: formKey };
++                    body.agreement_ids = agreementIds;
+                     const r = await fetch(placeOrderUrl, {
+                         method: 'POST',
+                         headers: {

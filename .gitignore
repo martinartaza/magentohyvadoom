@@ -1,0 +1,46 @@
+# Magento
+/vendor/
+/generated/
+/pub/static/
+/pub/media/*
+!/pub/media/.htaccess
+/var/
+/app/etc/env.php
+/app/etc/config.php
+
+# Composer
+composer.phar
+/auth.json
+
+# Node / Frontend
+node_modules/
+npm-debug.log
+yarn-error.log
+package-lock.json
+yarn.lock
+
+# Hyva
+/app/design/frontend/*/*/web/tailwind/node_modules/
+/app/design/frontend/*/*/web/css/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+/var/log/
+
+# Env / secrets
+.env
+.env.local
+*.pem
+*.key
+
+# OS
+.DS_Store
+desktop.ini
